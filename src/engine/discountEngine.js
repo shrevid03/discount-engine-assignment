@@ -8,11 +8,12 @@
  *
  * DiscountRule {
  *   ruleId:       string       — e.g. "RULE-01"
- *   scope:        "brand" | "platform" | "cart"
- *   appliesTo:    string       — e.g. "Natura Casa", "Amazon India" ("" for cart rules)
+ *   scope:        "brand" | "platform" | "product" | "cart"
+ *   appliesTo:    string       — e.g. "Natura Casa", "Amazon India", "Cushion Cover" ("" for cart rules)
+ *   brand:        string       — product rules only: the brand that makes the product
  *   type:         "percentage" | "flat"
  *   value:        number       — percentage as integer (15 = 15%), flat in rupees
- *   stackable:    boolean
+ *   stackable:    boolean      — always false for product rules
  *   minCartValue: number       — cart rules only: minimum cart total to qualify
  * }
  *
@@ -51,6 +52,10 @@ export function ruleMatchesItem(item, rule) {
   if (rule.scope === 'platform') {
     return normalise(item.platform) === normalise(rule.appliesTo)
   }
+  if (rule.scope === 'product') {
+    // Both must match: another brand's "Cushion Cover" is a different product.
+    return normalise(item.product) === normalise(rule.appliesTo) && normalise(item.brand) === normalise(rule.brand)
+  }
   return false
 }
 
@@ -77,7 +82,7 @@ export function formatRupees(n) {
  * Builds the customer-facing reasoning string for an applied rule.
  */
 export function ruleToReasoning(rule) {
-  const scopeLabel = { brand: 'Brand', platform: 'Platform', cart: 'Cart' }[rule.scope] ?? 'Special'
+  const scopeLabel = { brand: 'Brand', platform: 'Platform', product: 'Product', cart: 'Cart' }[rule.scope] ?? 'Special'
   if (rule.type === 'percentage') {
     return `${scopeLabel} offer: ${rule.value}% off`
   }
@@ -102,6 +107,9 @@ export function applyDiscounts(item, rules) {
 
   // No rules match — return base price with explanation
   if (matchingRules.length === 0) {
+    // With product rules active, "no offer covers <brand>" could be untrue: the
+    // brand may have an offer on a different product.
+    const productNote = rules.some((r) => r.scope === 'product') ? `${item.product}, ` : ''
     return {
       itemId: item.itemId,
       product: item.product,
@@ -112,7 +120,7 @@ export function applyDiscounts(item, rules) {
       totalDiscount: 0,
       appliedRules: [],
       skippedRules: [],
-      reasoning: `No offers available — no current offer covers ${item.brand} or ${item.platform}`,
+      reasoning: `No offers available — no current offer covers ${productNote}${item.brand} or ${item.platform}`,
       steps: [],
     }
   }

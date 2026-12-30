@@ -5,7 +5,8 @@
  * validators in engine/models.js. Bad rows are reported and skipped; good rows
  * still load.
  *
- * rules.csv: rule_id, scope, applies_to, type, value, stackable, min_cart_value
+ * rules.csv: rule_id, scope, applies_to, type, value, stackable, min_cart_value, brand
+ *            (brand is only needed for product rules; files without the column still load)
  * cart.csv:  item_id, product, brand, platform, base_price
  */
 

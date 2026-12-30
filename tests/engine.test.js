@@ -176,3 +176,37 @@ describe('promotion safety: a discount that raises the price', () => {
     })
   })
 })
+
+describe('product rules', () => {
+  const item = (o = {}) => ({ itemId: 'I', product: 'Cushion Cover', brand: 'Natura Casa', platform: 'Flipkart', basePrice: 1000, ...o })
+  const rule = (o = {}) => ({ ruleId: 'P1', scope: 'product', appliesTo: 'Cushion Cover', brand: 'Natura Casa', type: 'percentage', value: 20, stackable: false, minCartValue: 0, ...o })
+  const brandRule = { ruleId: 'B1', scope: 'brand', appliesTo: 'Natura Casa', type: 'flat', value: 150, stackable: false, minCartValue: 0 }
+
+  it('applies percentage or flat, only to that product of that brand', () => {
+    expect(applyDiscounts(item(), [rule()]).finalPrice).toBe(800)
+    expect(applyDiscounts(item(), [rule({ type: 'flat', value: 75 })]).finalPrice).toBe(925)
+    expect(applyDiscounts(item({ product: ' cushion cover ', brand: 'NATURA CASA' }), [rule()]).finalPrice).toBe(800)
+    expect(applyDiscounts(item({ brand: 'LivSpace Pro' }), [rule()]).finalPrice).toBe(1000)
+    expect(applyDiscounts(item({ product: 'Bed Sheet Set' }), [rule()]).finalPrice).toBe(1000)
+  })
+
+  it('never adds to another non-stackable offer: the bigger saving wins', () => {
+    const wins = applyDiscounts(item(), [brandRule, rule()])
+    expect(wins).toMatchObject({ finalPrice: 800, appliedRules: ['P1'], skippedRules: ['B1'], reasoning: 'Product offer: 20% off (better deal than Brand offer: Rs.150 off)' })
+    const loses = applyDiscounts(item(), [brandRule, rule({ value: 10 })])
+    expect(loses).toMatchObject({ finalPrice: 850, appliedRules: ['B1'], skippedRules: ['P1'] })
+  })
+
+  it('still lets an offer that is itself stackable apply on top', () => {
+    const flipkart = { ruleId: 'S1', scope: 'platform', appliesTo: 'Flipkart', type: 'percentage', value: 10, stackable: true, minCartValue: 0 }
+    expect(applyDiscounts(item(), [rule(), flipkart])).toMatchObject({ finalPrice: 720, appliedRules: ['P1', 'S1'] })
+  })
+
+  it('prices the product sample file', () => {
+    const sample = parseRulesCSV(fs.readFileSync('sample-data/rules-product.csv', 'utf8'))
+    expect(sample.errors).toEqual([])
+    const res = calculateCheckout(cart.data, sample.data)
+    expect(res.items.map((i) => i.finalPrice)).toEqual([974, 629, 509, 2199, 382, 809])
+    expect([res.subtotal, res.total]).toEqual([5502, 4952])
+  })
+})

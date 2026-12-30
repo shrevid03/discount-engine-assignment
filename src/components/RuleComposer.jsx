@@ -13,6 +13,7 @@ import { formatRupees, simulateRule } from '../engine/discountEngine.js'
 const EXAMPLES = [
   '20% off for Natura Casa brand, stackable with other offers',
   'Rs.100 flat discount on all Flipkart items',
+  '10% off the Cushion Cover from Natura Casa',
   '10% off if cart value is more than Rs.5,000',
 ]
 
@@ -22,6 +23,7 @@ export function describeRule(rule) {
   return [
     ['Scope', cap(rule.scope)],
     ...(rule.scope === 'cart' ? [] : [['Applies to', rule.appliesTo]]),
+    ...(rule.scope === 'product' ? [['Brand', rule.brand]] : []),
     ['Type', cap(rule.type)],
     ['Value', rule.type === 'percentage' ? `${rule.value}%` : formatRupees(rule.value)],
     // Spelled out so "more than Rs.5,000" read as "Rs.5,000 or more" is visible before confirming.

@@ -9,11 +9,12 @@
  *
  * DiscountRule {
  *   ruleId:      string
- *   scope:       "brand" | "platform" | "cart"
- *   appliesTo:   string          — brand/platform name; "" for cart rules
+ *   scope:       "brand" | "platform" | "product" | "cart"
+ *   appliesTo:   string          — brand/platform/product name; "" for cart rules
+ *   brand:       string          — product rules only: the product's brand
  *   type:        "percentage" | "flat"
  *   value:       number          — 15 = 15%, or rupees for flat
- *   stackable:   boolean
+ *   stackable:   boolean         — must be false for product rules
  *   minCartValue: number         — cart rules only; 0 for item rules
  * }
  *
@@ -23,7 +24,7 @@
  * }
  */
 
-export const SCOPES = ['brand', 'platform', 'cart']
+export const SCOPES = ['brand', 'platform', 'product', 'cart']
 export const TYPES = ['percentage', 'flat']
 /** Upper bound for any rupee amount (Rs.1 crore): keeps arithmetic far from float trouble. */
 export const MAX_RUPEES = 10_000_000
@@ -57,6 +58,7 @@ export function validateRule(raw) {
   const scope = str(raw.scope).toLowerCase()
   const type = str(raw.type).toLowerCase()
   let appliesTo = str(raw.appliesTo ?? raw.applies_to)
+  const brand = str(raw.brand)
   const value = typeof raw.value === 'number' ? raw.value : parseRupees(raw.value)
   const stackable = parseBool(raw.stackable)
   const minRaw = raw.minCartValue ?? raw.min_cart_value
@@ -64,7 +66,7 @@ export function validateRule(raw) {
 
   if (!ruleId) errors.push('rule_id is missing')
   if (!SCOPES.includes(scope)) {
-    errors.push(`scope must be brand, platform or cart (got "${str(raw.scope) || 'nothing'}")`)
+    errors.push(`scope must be brand, platform, product or cart (got "${str(raw.scope) || 'nothing'}")`)
   }
   if (!TYPES.includes(type)) {
     errors.push(`type must be percentage or flat (got "${str(raw.type) || 'nothing'}")`)
@@ -94,9 +96,18 @@ export function validateRule(raw) {
     minCartValue = 0
   }
 
+  if (scope === 'product') {
+    if (!brand) errors.push('brand is missing (a product rule must name the brand the product belongs to)')
+    // Policy: a product offer competes with the other offers, it never adds to them.
+    if (stackable) errors.push('a product rule cannot be stackable (set stackable to false)')
+  } else if (SCOPES.includes(scope) && brand && !(scope === 'brand' && brand.toLowerCase() === appliesTo.toLowerCase())) {
+    // Ignoring the brand here would quietly widen the offer, e.g. to all of Flipkart.
+    errors.push(`brand can only be set on a product rule (got "${brand}" on a ${scope} rule)`)
+  }
+
   if (errors.length) return { rule: null, errors }
   return {
-    rule: { ruleId, scope, appliesTo, type, value, stackable, minCartValue },
+    rule: { ruleId, scope, appliesTo, ...(scope === 'product' ? { brand } : {}), type, value, stackable, minCartValue },
     errors,
   }
 }
