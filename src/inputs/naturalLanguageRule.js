@@ -12,8 +12,8 @@
  *   { status: 'error', message }                → network / config / LLM failure
  */
 
-import { validateRule, nextId } from '../engine/models.js'
-import { ruleMatchesItem } from '../engine/discountEngine.js'
+import { validateRule, nextId, normalizeCartOperator, parseRupees } from '../engine/models.js'
+import { ruleMatchesItem, formatRupees } from '../engine/discountEngine.js'
 
 /** Product names are the one list that grows with the cart, so they get a size budget
  *  that keeps the request under the server's 8 KB body limit. */
@@ -33,11 +33,17 @@ export function contextFrom(rules, cartItems) {
   }
 }
 
+/** Comparison symbols written right before an amount: "cart value>5000" → [">"]. */
+function writtenOperators(text) {
+  const found = String(text ?? '').matchAll(/([<>]\s*=|=\s*[<>]|[<>≥≤])\s*(?:rs\.?|inr|₹)?\s*\d/gi)
+  return [...found].map((m) => normalizeCartOperator(m[1]))
+}
+
 /**
  * Pure step: LLM draft → validated rule or an ambiguity message.
  * Exported for tests; it never calls the network.
  */
-export function draftToRule(draft, { rules = [], cartItems = [] } = {}) {
+export function draftToRule(draft, { rules = [], cartItems = [], text = '' } = {}) {
   if (!draft || typeof draft !== 'object') {
     return { status: 'error', message: 'The LLM response was empty. Please try again.' }
   }
@@ -60,6 +66,20 @@ export function draftToRule(draft, { rules = [], cartItems = [] } = {}) {
     return {
       status: 'ambiguous',
       message: 'Say the minimum cart value for this cart offer, for example "10% off carts of Rs.4,000 or more".',
+    }
+  }
+
+  if (draft.scope === 'cart') {
+    // ">" and ">=" differ for a cart of exactly that amount, so never assume one. When the
+    // person typed a symbol, the model's reading also has to agree with it.
+    const operator = normalizeCartOperator(draft.cart_operator ?? draft.cartOperator)
+    const written = writtenOperators(text)
+    if (!operator || written.length > 1 || (written.length === 1 && written[0] !== operator)) {
+      const amount = formatRupees(parseRupees(draft.min_cart_value ?? draft.minCartValue))
+      return {
+        status: 'ambiguous',
+        message: `Say how the cart value compares with one amount, for example "more than ${amount}", "${amount} or more", "less than ${amount}" or "${amount} or less".`,
+      }
     }
   }
 
@@ -112,7 +132,7 @@ export function draftToRule(draft, { rules = [], cartItems = [] } = {}) {
     norm(r.brand ?? '') === norm(rule.brand ?? ''))
   const duplicate = sameTarget.find((r) =>
     r.type === rule.type && r.value === rule.value && r.stackable === rule.stackable &&
-    r.minCartValue === rule.minCartValue)
+    r.minCartValue === rule.minCartValue && r.cartOperator === rule.cartOperator)
   if (duplicate) warnings.push(`This looks the same as ${duplicate.ruleId}.`)
   else if (sameTarget.length) {
     const target = rule.scope === 'cart' ? 'The cart' : rule.appliesTo
@@ -139,5 +159,5 @@ export async function parseRuleFromText(text, { rules = [], cartItems = [] } = {
   if (!res.ok) {
     return { status: 'error', message: body?.error || `The rule parser failed (HTTP ${res.status}).` }
   }
-  return draftToRule(body?.draft, { rules, cartItems })
+  return draftToRule(body?.draft, { rules, cartItems, text })
 }

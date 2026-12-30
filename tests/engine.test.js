@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'fs'
 import { parseRulesCSV, parseCartCSV } from '../src/inputs/csv.js'
-import { calculateCheckout, applyCartOffers, applyDiscounts, simulateRule, findCartOfferConflict } from '../src/engine/discountEngine.js'
+import { calculateCheckout, applyCartOffers, applyDiscounts, simulateRule, findCartOfferConflict, describeCartCondition } from '../src/engine/discountEngine.js'
 
 const rules = parseRulesCSV(fs.readFileSync('sample-data/rules.csv', 'utf8'))
 const cart = parseCartCSV(fs.readFileSync('sample-data/cart.csv', 'utf8'))
@@ -47,6 +47,40 @@ describe('sample data (expected results from the brief)', () => {
 
   it('cart rules never match individual items', () => {
     for (const item of checkout.items) expect(item.appliedRules).not.toContain('RULE-04')
+  })
+})
+
+describe('cart offer comparison', () => {
+  const rule = (cartOperator) => ({ ruleId: 'C', scope: 'cart', appliesTo: '', type: 'percentage', value: 10, stackable: false, minCartValue: 5000, cartOperator })
+  const total = (op, subtotal) => applyCartOffers(subtotal, [rule(op)]).total
+
+  it.each([
+    // operator, total at 4999, at exactly 5000, at 5001
+    ['>', 4999, 5000, 4501],
+    ['>=', 4999, 4500, 4501],
+    ['<', 4499, 5000, 5001],
+    ['<=', 4499, 4500, 5001],
+  ])('%s 5000 on carts of 4999, 5000 and 5001', (op, below, at, above) => {
+    expect([4999, 5000, 5001].map((t) => total(op, t))).toEqual([below, at, above])
+  })
+
+  it('says Rs.1 more is needed at exactly the amount of a "more than" offer', () => {
+    expect(applyCartOffers(5000, [rule('>')]).unmetOffers[0]).toMatchObject({ shortBy: 1, cartOperator: '>' })
+  })
+
+  it('never suggests spending more to reach a "less than" offer', () => {
+    expect(applyCartOffers(6000, [rule('<')]).unmetOffers).toEqual([])
+  })
+
+  it('reports a "more than" offer lost because item offers brought the cart to exactly the amount', () => {
+    const items = [{ itemId: 'I', product: 'P', brand: 'B', platform: 'X', basePrice: 5001 }]
+    const rules = [rule('>'), { ruleId: 'B1', scope: 'brand', appliesTo: 'B', type: 'flat', value: 1, stackable: false, minCartValue: 0 }]
+    expect(findCartOfferConflict(calculateCheckout(items, rules), rules)).toMatchObject({ subtotal: 5000, cartOperator: '>', extraPaid: 499 })
+  })
+
+  it('spells the condition out', () => {
+    expect(['>', '>=', '<', '<='].map((op) => describeCartCondition(rule(op))))
+      .toEqual(['more than Rs.5,000', 'Rs.5,000 or more', 'less than Rs.5,000', 'Rs.5,000 or less'])
   })
 })
 

@@ -46,7 +46,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 function describe(res) {
   if (res.status !== 'ok') return `${res.status}: ${res.message}`
   const r = res.rule
-  const target = r.scope === 'cart' ? `cart ≥ Rs.${r.minCartValue}` : `${r.scope} ${r.appliesTo}${r.brand ? ` (${r.brand})` : ''}`
+  const target = r.scope === 'cart' ? `cart ${r.cartOperator} Rs.${r.minCartValue}` : `${r.scope} ${r.appliesTo}${r.brand ? ` (${r.brand})` : ''}`
   const amount = r.type === 'percentage' ? `${r.value}%` : `Rs.${r.value}`
   return `${target} · ${amount}${r.stackable ? ' · stackable' : ''}`
 }
@@ -84,7 +84,7 @@ async function parse(text) {
       continue
     }
     if (!res.ok) return { status: 'error', message: body.error || `HTTP ${res.status}` }
-    return draftToRule(body.draft, { rules: sampleRules, cartItems })
+    return draftToRule(body.draft, { rules: sampleRules, cartItems, text })
   }
   return { status: 'error', message: 'rate limited 3 times' }
 }

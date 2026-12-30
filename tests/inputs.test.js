@@ -41,6 +41,17 @@ describe('CSV rules', () => {
     expect(errors).toEqual(['Row 3 skipped: duplicate ID rule-01'])
   })
 
+  it('reads cart_operator, and treats a blank one as "at least"', () => {
+    const load = (op, min = 5000) => parseRulesCSV(
+      `rule_id,scope,applies_to,type,value,stackable,min_cart_value,cart_operator\nC1,cart,,percentage,10,false,${min},${op}`)
+    for (const [written, op] of [['>', '>'], ['>=', '>='], ['≥', '>='], ['<', '<'], ['<=', '<='], ['', '>=']]) {
+      expect(load(written).data[0].cartOperator).toBe(op)
+    }
+    expect(load('about').errors[0]).toContain('cart_operator must be >, >=, < or <= (got "about")')
+    expect(load('', '>5000').errors[0]).toContain('put the comparison in the cart_operator column')
+    expect(load('<', 0).errors[0]).toContain('must be above 0')
+  })
+
   it('still reads the original 6-column rules.csv (no min_cart_value column)', () => {
     const { data, errors } = parseRulesCSV('rule_id,scope,applies_to,type,value,stackable\nA,brand,X,flat,100,false')
     expect(errors).toEqual([])
@@ -141,8 +152,29 @@ describe('LLM draft → rule', () => {
   })
 
   it('cart rule keeps its threshold and drops applies_to', () => {
-    const res = draftToRule(ok({ scope: 'cart', applies_to: 'everything', type: 'percentage', value: 10, min_cart_value: 5000 }), ctx)
-    expect(res.rule).toMatchObject({ scope: 'cart', appliesTo: '', minCartValue: 5000 })
+    const res = draftToRule(ok({ scope: 'cart', applies_to: 'everything', type: 'percentage', value: 10, min_cart_value: 5000, cart_operator: '>' }), ctx)
+    expect(res.rule).toMatchObject({ scope: 'cart', appliesTo: '', minCartValue: 5000, cartOperator: '>' })
+  })
+
+  const cartDraft = (cart_operator) => ok({ scope: 'cart', type: 'percentage', value: 10, min_cart_value: 5000, cart_operator })
+
+  it('asks instead of assuming when a cart rule has no comparison', () => {
+    for (const op of [undefined, '', 'none', '=']) {
+      const res = draftToRule(cartDraft(op), ctx)
+      expect(res.status).toBe('ambiguous')
+      expect(res.message).toContain('"more than Rs.5,000", "Rs.5,000 or more"')
+    }
+  })
+
+  it('does not accept a comparison that contradicts the symbol the person typed', () => {
+    const parse = (text, op) => draftToRule(cartDraft(op), { ...ctx, text })
+    expect(parse('10% off on cart value>5000', '>').rule.cartOperator).toBe('>')
+    expect(parse('10% off on cart value>5000', '>=').status).toBe('ambiguous')
+    expect(parse('10% off on cart value > = Rs.5,000', '>=').rule.cartOperator).toBe('>=')
+    expect(parse('10% off on cart value ≥ ₹5000', '>').status).toBe('ambiguous')
+    expect(parse('10% off if 5000 < cart value', '>').rule.cartOperator).toBe('>')
+    expect(parse('10% off if cart >2000 and <5000', '<').status).toBe('ambiguous')
+    expect(parse('10% off if cart is more than 5000', '>').rule.cartOperator).toBe('>')
   })
 
   it('passes the model\'s clarification through for ambiguous input', () => {

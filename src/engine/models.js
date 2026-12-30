@@ -15,7 +15,8 @@
  *   type:        "percentage" | "flat"
  *   value:       number          — 15 = 15%, or rupees for flat
  *   stackable:   boolean         — must be false for product rules
- *   minCartValue: number         — cart rules only; 0 for item rules
+ *   minCartValue: number         — cart rules only: the amount the cart total is compared with; 0 for item rules
+ *   cartOperator: ">" | ">=" | "<" | "<="  — cart rules only: how it is compared
  * }
  *
  * CartItem {
@@ -26,6 +27,9 @@
 
 export const SCOPES = ['brand', 'platform', 'product', 'cart']
 export const TYPES = ['percentage', 'flat']
+/** Every accepted spelling of a cart comparison → its canonical form. */
+const CART_OPERATORS = { '>': '>', '>=': '>=', '=>': '>=', '≥': '>=', '<': '<', '<=': '<=', '=<': '<=', '≤': '<=' }
+export const normalizeCartOperator = (v) => CART_OPERATORS[str(v).replace(/\s+/g, '')] ?? null
 /** Upper bound for any rupee amount (Rs.1 crore): keeps arithmetic far from float trouble. */
 export const MAX_RUPEES = 10_000_000
 
@@ -64,6 +68,10 @@ export function validateRule(raw) {
   const minRaw = raw.minCartValue ?? raw.min_cart_value
   let minCartValue = str(minRaw) === '' ? 0 : parseRupees(minRaw)
 
+  const operatorRaw = raw.cartOperator ?? raw.cart_operator
+  // The column is called min_cart_value, so a file that gives no operator means "at least".
+  const cartOperator = str(operatorRaw) === '' ? '>=' : normalizeCartOperator(operatorRaw)
+
   if (!ruleId) errors.push('rule_id is missing')
   if (!SCOPES.includes(scope)) {
     errors.push(`scope must be brand, platform, product or cart (got "${str(raw.scope) || 'nothing'}")`)
@@ -89,8 +97,11 @@ export function validateRule(raw) {
     if (str(minRaw) === '') {
       errors.push('min_cart_value is missing (a cart offer needs a minimum cart value; write 0 to apply it to every cart)')
     } else if (!Number.isFinite(minCartValue) || minCartValue < 0) {
-      errors.push(`min_cart_value must be a rupee amount (got "${str(minRaw)}")`)
+      errors.push(`min_cart_value must be a rupee amount (got "${str(minRaw)}")${/[<>=≥≤]/.test(str(minRaw)) ? '; put the comparison in the cart_operator column' : ''}`)
+    } else if (minCartValue === 0 && cartOperator?.startsWith('<')) {
+      errors.push(`min_cart_value must be above 0 when cart_operator is ${cartOperator}`)
     }
+    if (!cartOperator) errors.push(`cart_operator must be >, >=, < or <= (got "${str(operatorRaw)}")`)
   } else if (SCOPES.includes(scope)) {
     if (!appliesTo) errors.push(`applies_to must name the ${scope} this rule is for`)
     minCartValue = 0
@@ -107,7 +118,7 @@ export function validateRule(raw) {
 
   if (errors.length) return { rule: null, errors }
   return {
-    rule: { ruleId, scope, appliesTo, ...(scope === 'product' ? { brand } : {}), type, value, stackable, minCartValue },
+    rule: { ruleId, scope, appliesTo, ...(scope === 'product' ? { brand } : {}), type, value, stackable, minCartValue, ...(scope === 'cart' ? { cartOperator } : {}) },
     errors,
   }
 }

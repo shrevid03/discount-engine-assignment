@@ -8,7 +8,7 @@
  */
 
 import DataTable from './DataTable.jsx'
-import { formatRupees, findCartOfferConflict } from '../engine/discountEngine.js'
+import { describeCartCondition, formatRupees, findCartOfferConflict } from '../engine/discountEngine.js'
 
 const STATUS_TEXT = { best: 'Applied (biggest saving)', 'not used': 'Not used', stacked: 'Applied on top (stackable)' }
 
@@ -111,7 +111,7 @@ export default function CartSummary({ checkout, rules = [] }) {
       {conflict && (
         <div role="alert" style={{ background: '#fff5f5', border: '1px solid #c0392b', borderLeft: '3px solid #c0392b', borderRadius: 4, padding: '0.6rem 0.9rem', marginBottom: '0.9rem', fontSize: 12, color: '#8a1a1a' }} data-testid="cart-offer-conflict">
           <b>Pricing conflict (for the operator):</b> item offers brought this cart from {formatRupees(conflict.baseSubtotal)} down to {formatRupees(conflict.subtotal)},
-          below the {formatRupees(conflict.minCartValue)} threshold for the cart offer ({conflict.label}). The customer pays {formatRupees(total)}; without the item offers they would pay {formatRupees(conflict.totalWithoutItemOffers)}, {formatRupees(conflict.extraPaid)} less.
+          so it no longer gets the cart offer ({conflict.label} on carts of {describeCartCondition(conflict)}). The customer pays {formatRupees(total)}; without the item offers they would pay {formatRupees(conflict.totalWithoutItemOffers)}, {formatRupees(conflict.extraPaid)} less.
           Prices follow the brief's order, so this needs a policy decision rather than a silent fix.
         </div>
       )}
@@ -135,7 +135,7 @@ export default function CartSummary({ checkout, rules = [] }) {
 
         {!cartOffer && nextOffer && (
           <div style={{ ...row, color: '#6b5000', fontSize: 12 }} data-testid="cart-offer-hint">
-            Add {formatRupees(Math.max(1, Math.ceil(nextOffer.shortBy)))} more to unlock {nextOffer.label} (on carts of {formatRupees(nextOffer.minCartValue)} or more)
+            Add {formatRupees(Math.max(1, Math.ceil(nextOffer.shortBy)))} more to unlock {nextOffer.label} (on carts of {describeCartCondition(nextOffer)})
           </div>
         )}
 
