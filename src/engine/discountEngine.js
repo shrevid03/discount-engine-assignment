@@ -14,7 +14,8 @@
  *   type:         "percentage" | "flat"
  *   value:        number       — percentage as integer (15 = 15%), flat in rupees
  *   stackable:    boolean      — always false for product rules
- *   minCartValue: number       — cart rules only: minimum cart total to qualify
+ *   minCartValue: number       — cart rules only: the amount the cart total is compared with
+ *   cartOperator: ">" | ">=" | "<" | "<="  — cart rules only: how it is compared (">=" if absent)
  * }
  *
  * Validation of these shapes lives in models.js. The engine assumes valid input.
@@ -210,30 +211,49 @@ export function cartTotal(results) {
   return results.reduce((sum, r) => sum + r.finalPrice, 0)
 }
 
+/** Does this cart total meet a cart rule's condition? "> 5000" excludes exactly 5000; ">= 5000" includes it. */
+export function cartRuleQualifies(total, { minCartValue = 0, cartOperator = '>=' }) {
+  switch (cartOperator) {
+    case '>': return total > minCartValue
+    case '<': return total < minCartValue
+    case '<=': return total <= minCartValue
+    default: return total >= minCartValue
+  }
+}
+
+/** "more than Rs.5,000", "Rs.5,000 or more", "less than Rs.5,000", "Rs.5,000 or less" */
+export function describeCartCondition({ minCartValue, cartOperator = '>=' }) {
+  const amount = formatRupees(minCartValue)
+  return { '>': `more than ${amount}`, '>=': `${amount} or more`, '<': `less than ${amount}`, '<=': `${amount} or less` }[cartOperator]
+}
+
 /**
  * Applies cart-level rules to the cart total after item-level discounts.
  *
  * Same selection logic as items: among qualifying non-stackable cart rules
  * the largest rupee saving wins; qualifying stackable cart rules apply on top.
- * A rule qualifies when subtotal >= minCartValue.
+ * A rule qualifies when the subtotal meets its condition (see cartRuleQualifies).
  *
  * Returns {
  *   subtotal, total,
  *   cartOffer: null | { appliedRules, label, saving },
- *   unmetOffers: [{ ruleId, label, minCartValue, shortBy }]  — so the UI can
- *                say "add Rs.68 more to get 10% off" when just below a threshold
+ *   unmetOffers: [{ ruleId, label, minCartValue, cartOperator, shortBy }]  — so the UI can
+ *                say "add Rs.68 more to get 10% off" when just below a threshold.
+ *                "Less than" offers are left out: spending more can't unlock them.
  * }
  */
 export function applyCartOffers(subtotal, rules) {
   const cartRules = rules.filter((r) => r.scope === 'cart')
-  const qualifying = cartRules.filter((r) => subtotal >= (r.minCartValue || 0))
+  const qualifying = cartRules.filter((r) => cartRuleQualifies(subtotal, r))
   const unmetOffers = cartRules
-    .filter((r) => subtotal < (r.minCartValue || 0))
+    .filter((r) => !cartRuleQualifies(subtotal, r) && !r.cartOperator?.startsWith('<'))
     .map((r) => ({
       ruleId: r.ruleId,
       label: ruleToReasoning(r),
       minCartValue: r.minCartValue,
-      shortBy: r.minCartValue - subtotal,
+      cartOperator: r.cartOperator ?? '>=',
+      // Totals are whole rupees, so passing "> 5000" takes a total of 5001.
+      shortBy: (r.cartOperator === '>' ? Math.floor(r.minCartValue) + 1 : r.minCartValue) - subtotal,
     }))
     .sort((a, b) => a.shortBy - b.shortBy)
 
@@ -279,13 +299,13 @@ export function calculateCheckout(cartItems, rules) {
  * pays more than with fewer discounts. This doesn't change the price (the
  * brief's algorithm stands); it reports the conflict so a person can decide.
  *
- * Returns null, or { ruleId, label, minCartValue, subtotal, baseSubtotal,
+ * Returns null, or { ruleId, label, minCartValue, cartOperator, subtotal, baseSubtotal,
  * totalWithoutItemOffers, extraPaid }.
  */
 export function findCartOfferConflict(checkout, rules) {
   if (checkout.cartOffer && checkout.unmetOffers.length === 0) return null
   const baseSubtotal = checkout.items.reduce((s, i) => s + i.basePrice, 0)
-  const lost = checkout.unmetOffers.find((o) => baseSubtotal >= o.minCartValue)
+  const lost = checkout.unmetOffers.find((o) => cartRuleQualifies(baseSubtotal, o))
   if (!lost) return null
   const withoutItemOffers = applyCartOffers(baseSubtotal, rules).total
   if (withoutItemOffers >= checkout.total) return null
@@ -293,6 +313,7 @@ export function findCartOfferConflict(checkout, rules) {
     ruleId: lost.ruleId,
     label: lost.label,
     minCartValue: lost.minCartValue,
+    cartOperator: lost.cartOperator,
     subtotal: checkout.subtotal,
     baseSubtotal,
     totalWithoutItemOffers: withoutItemOffers,

@@ -8,7 +8,7 @@
 
 import { useEffect, useState } from 'react'
 import { parseRuleFromText } from '../inputs/naturalLanguageRule.js'
-import { formatRupees, simulateRule } from '../engine/discountEngine.js'
+import { describeCartCondition, formatRupees, simulateRule } from '../engine/discountEngine.js'
 
 const EXAMPLES = [
   '20% off for Natura Casa brand, stackable with other offers',
@@ -26,8 +26,8 @@ export function describeRule(rule) {
     ...(rule.scope === 'product' ? [['Brand', rule.brand]] : []),
     ['Type', cap(rule.type)],
     ['Value', rule.type === 'percentage' ? `${rule.value}%` : formatRupees(rule.value)],
-    // Spelled out so "more than Rs.5,000" read as "Rs.5,000 or more" is visible before confirming.
-    ...(rule.scope === 'cart' ? [['Applies when', `cart total is ${formatRupees(rule.minCartValue)} or more`]] : []),
+    // Spelled out so "more than" and "or more" can't be mixed up before confirming.
+    ...(rule.scope === 'cart' ? [['Applies when', `cart total is ${describeCartCondition(rule)}`]] : []),
     ['Stackable', rule.stackable ? 'Yes' : 'No'],
   ]
 }
@@ -180,7 +180,7 @@ function ImpactPreview({ impact }) {
         <div role="alert" style={{ background: '#fce8e8', border: '1px solid #c0392b', borderRadius: 4, padding: '6px 8px', marginBottom: 8, color: '#8a1a1a' }} data-testid="rule-regression">
           <div style={{ fontWeight: 700 }}>This discount makes the customer pay {formatRupees(-delta)} more</div>
           <div style={{ marginTop: 2 }}>
-            It lowers the cart from {formatRupees(impact.subtotalBefore)} to {formatRupees(impact.subtotalAfter)}, below a cart offer's threshold,
+            It lowers the cart from {formatRupees(impact.subtotalBefore)} to {formatRupees(impact.subtotalAfter)}, which no longer meets a cart offer's condition,
             so the cart discount {impact.cartOfferAfter > 0
               ? `falls from ${formatRupees(impact.cartOfferBefore)} to ${formatRupees(impact.cartOfferAfter)}`
               : `of ${formatRupees(impact.cartOfferBefore)} no longer applies`}. The brief's order (item offers first, then the cart offer) causes this.
