@@ -18,6 +18,8 @@ describe('server parseRuleText', () => {
     expect(cap.params.config.responseMimeType).toBe('application/json')
     expect(cap.params.config.responseJsonSchema.required).toContain('status')
     expect(cap.params.config.systemInstruction).toContain('Known platforms: Flipkart')
+    expect(cap.params.config.responseJsonSchema.required).toContain('brand')
+    expect(cap.params.config.systemInstruction).toContain('Known products: (none loaded)')
   })
 
   it('rejects empty and over-long input before calling the LLM', async () => {

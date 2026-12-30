@@ -34,8 +34,9 @@ const cases = JSON.parse(fs.readFileSync(new URL('../evals/rule-cases.json', imp
 const context = {
   brands: ['Natura Casa', 'LivSpace Pro', 'Nordic Basics'],
   platforms: ['Amazon India', 'Flipkart', 'Noon'],
+  products: ['Cushion Cover', 'Bed Sheet Set', 'Wall Shelf', 'Ceramic Vase', 'Cutting Board', 'Desk Organiser'],
 }
-const cartItems = context.brands.flatMap((brand, i) => [{ brand, platform: context.platforms[i] }])
+const cartItems = context.brands.flatMap((brand, i) => [{ product: context.products[i * 2], brand, platform: context.platforms[i] }])
 const sampleRules = parseRulesCSV(fs.readFileSync(new URL('../sample-data/rules.csv', import.meta.url), 'utf8')).data
 const REFUSED = ['ambiguous', 'unsupported']
 const shouldRefuse = (expect) => expect === 'ambiguous' || expect === 'refuse'
@@ -45,7 +46,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 function describe(res) {
   if (res.status !== 'ok') return `${res.status}: ${res.message}`
   const r = res.rule
-  const target = r.scope === 'cart' ? `cart ≥ Rs.${r.minCartValue}` : `${r.scope} ${r.appliesTo}`
+  const target = r.scope === 'cart' ? `cart ≥ Rs.${r.minCartValue}` : `${r.scope} ${r.appliesTo}${r.brand ? ` (${r.brand})` : ''}`
   const amount = r.type === 'percentage' ? `${r.value}%` : `Rs.${r.value}`
   return `${target} · ${amount}${r.stackable ? ' · stackable' : ''}`
 }

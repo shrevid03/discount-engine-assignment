@@ -13,13 +13,23 @@
  */
 
 import { validateRule, nextId } from '../engine/models.js'
+import { ruleMatchesItem } from '../engine/discountEngine.js'
+
+/** Product names are the one list that grows with the cart, so they get a size budget
+ *  that keeps the request under the server's 8 KB body limit. */
+const MAX_PRODUCT_BYTES = 3000
+function withinBudget(names) {
+  let left = MAX_PRODUCT_BYTES
+  return names.filter((n) => (left -= new TextEncoder().encode(JSON.stringify(n)).length + 1) >= 0)
+}
 
 const unique = (xs) => [...new Set(xs.filter(Boolean))]
 
 export function contextFrom(rules, cartItems) {
   return {
-    brands: unique([...cartItems.map((i) => i.brand), ...rules.filter((r) => r.scope === 'brand').map((r) => r.appliesTo)]),
+    brands: unique([...cartItems.map((i) => i.brand), ...rules.filter((r) => r.scope === 'brand').map((r) => r.appliesTo), ...rules.filter((r) => r.scope === 'product').map((r) => r.brand)]),
     platforms: unique([...cartItems.map((i) => i.platform), ...rules.filter((r) => r.scope === 'platform').map((r) => r.appliesTo)]),
+    products: withinBudget(unique([...cartItems.map((i) => i.product), ...rules.filter((r) => r.scope === 'product').map((r) => r.appliesTo)])),
   }
 }
 
@@ -40,7 +50,7 @@ export function draftToRule(draft, { rules = [], cartItems = [] } = {}) {
   if (draft.status === 'ambiguous') {
     return {
       status: 'ambiguous',
-      message: draft.clarification || 'That description is missing details. Say how much off, and which brand, platform or cart value it applies to.',
+      message: draft.clarification || 'That description is missing details. Say how much off, and which brand, platform, product or cart value it applies to.',
     }
   }
 
@@ -53,8 +63,30 @@ export function draftToRule(draft, { rules = [], cartItems = [] } = {}) {
     }
   }
 
+  const norm = (s) => s.trim().toLowerCase()
+  const named = (v) => (v && norm(String(v)) !== 'unknown' ? String(v).trim() : '')
+  if (draft.scope === 'product') {
+    const product = named(draft.applies_to ?? draft.appliesTo)
+    if (!product || !named(draft.brand)) {
+      // Suggest the brand when the cart knows it, but let the person say it.
+      const known = cartItems.find((i) => norm(i.product) === norm(product))
+      const example = known ? `${known.product} from ${known.brand}` : 'Cushion Cover from Natura Casa'
+      return {
+        status: 'ambiguous',
+        message: `Say which product and which brand it belongs to, for example "10% off ${example}".`,
+      }
+    }
+    if (draft.stackable) {
+      return {
+        status: 'unsupported',
+        message: "Product offers can't be stacked with other offers. Describe it without stacking, and the customer gets it whenever it is the best offer for that product.",
+      }
+    }
+  }
+
   const { rule, errors } = validateRule({
     ...draft,
+    brand: named(draft.brand),
     rule_id: nextId('RULE', rules.map((r) => r.ruleId)),
   })
   if (!rule) {
@@ -67,14 +99,17 @@ export function draftToRule(draft, { rules = [], cartItems = [] } = {}) {
   }
 
   const warnings = []
-  const norm = (s) => s.trim().toLowerCase()
   if (rule.scope === 'brand' && !cartItems.some((i) => norm(i.brand) === norm(rule.appliesTo))) {
     warnings.push(`No item in the current cart is from the brand "${rule.appliesTo}", so this rule won't change today's prices.`)
   }
   if (rule.scope === 'platform' && !cartItems.some((i) => norm(i.platform) === norm(rule.appliesTo))) {
     warnings.push(`No item in the current cart is sold on "${rule.appliesTo}", so this rule won't change today's prices.`)
   }
-  const sameTarget = rules.filter((r) => r.scope === rule.scope && norm(r.appliesTo) === norm(rule.appliesTo))
+  if (rule.scope === 'product' && !cartItems.some((i) => ruleMatchesItem(i, rule))) {
+    warnings.push(`No item in the current cart is "${rule.appliesTo}" from ${rule.brand}, so this rule won't change today's prices.`)
+  }
+  const sameTarget = rules.filter((r) => r.scope === rule.scope && norm(r.appliesTo) === norm(rule.appliesTo) &&
+    norm(r.brand ?? '') === norm(rule.brand ?? ''))
   const duplicate = sameTarget.find((r) =>
     r.type === rule.type && r.value === rule.value && r.stackable === rule.stackable &&
     r.minCartValue === rule.minCartValue)

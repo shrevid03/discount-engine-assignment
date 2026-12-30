@@ -13,7 +13,7 @@ A customer-facing cart pricing engine. Each item gets the offer that saves the c
 - **A pricing conflict in the brief: a discount that raises the price.** Item offers apply first and the cart offer is checked against what remains. A Rs.4,000 cart therefore pays Rs.3,600, but adding "Rs.1 off Nordic Basics" brings the subtotal to Rs.3,999, the cart offer is lost, and the customer pays **Rs.399 more**. The app keeps the brief's algorithm and makes the conflict visible instead: the confirm card turns red ("This discount makes the customer pay Rs.399 more") and its button becomes "Add anyway", and the checkout flags the conflict to the operator if such a rule is active. The **Discount paradox** scenario demonstrates it.
 - **Reproduces the brief's expected results:** Rs.5,932 → Rs.5,339, with the cart offer on its own row. Each item has a "Why this price?" breakdown generated from the engine's own calculation steps, so the explanation and the price come from the same computation.
 - **Every new rule shows its effect before it goes live:** checkout before and after, which items change and by how much, whether the cart offer is kept, and warnings for rules that never beat an existing offer, overlap or duplicate an existing offer, or push an item past 40% off.
-- **LLM output is measured and validated, not trusted.** In the most recent evaluation run, 29 of the 29 completed cases were correct, with **0 unsafe acceptances**. 12 of the 41 cases did not complete because of provider rate limiting and are reported as not run. The evaluation targets the most damaging failure mode: a condition the engine cannot represent being silently dropped ("15% off up to ₹200" becoming an uncapped 15%). Such inputs are returned as unsupported rather than converted into an incorrect rule ([results](evals/results.md)).
+- **LLM output is measured and validated, not trusted.** In the most recent evaluation run (24 Nov 2026, before product offers were added), 29 of the 29 completed cases were correct, with **0 unsafe acceptances**. 12 of the 41 cases did not complete because of provider rate limiting and are reported as not run. The evaluation targets the most damaging failure mode: a condition the engine cannot represent being silently dropped ("15% off up to ₹200" becoming an uncapped 15%). Such inputs are returned as unsupported rather than converted into an incorrect rule ([results](evals/results.md)).
 - **Incomplete orders are not priced silently.** A PDF with unreadable rows is held for review ("Rows found 5 · readable 2 · could not be read 3"), and the current cart stays in place until someone confirms. Clean PDFs load automatically.
 - **A second conflict in the brief:** its stacking order for ITEM-02 gives Rs.629, while its own "biggest saving" principle gives Rs.614 ([details](#proposed-changes-to-the-brief)).
 - **Input modes are decoupled from the engine.** Each input mode is one adapter in `src/inputs/` that goes through a shared validator, so adding another input mode requires no changes in `engine/`. 63 tests run in CI.
@@ -26,7 +26,7 @@ cp .env.example .env.local   # optional: add a GEMINI_API_KEY to enable plain-En
 npm run dev                  # http://localhost:5173
 ```
 
-Everything except the plain-English rule input works without an API key. `npm test` runs the test suite (63 tests). GitHub Actions runs the tests and the production build on every push.
+Everything except the plain-English rule input works without an API key. `npm test` runs the test suite (75 tests). GitHub Actions runs the tests and the production build on every push.
 
 ## Try it
 
@@ -60,6 +60,21 @@ Expected results for the sample data:
 | | | **−Rs.593** | Cart offer: 10% off, Rs.593 saved |
 | | | **Rs.5,339** | Final cart total |
 
+## Product offers
+
+A rule can also target one product, alongside brand, platform and cart. A product rule names the product **and its brand**, and is a percentage or a flat amount off:
+
+```csv
+rule_id,scope,applies_to,type,value,stackable,min_cart_value,brand
+RULE-05,product,Cushion Cover,percentage,25,false,,Natura Casa
+```
+
+- Both names must match, so another brand's Cushion Cover is unaffected.
+- **Product offers are never stackable.** They compete with the other non-stackable offers and the biggest saving wins. A CSV row that marks one stackable is skipped with a reason, and the plain-English path refuses it. An offer that is itself stackable (such as RULE-03 on Flipkart) still applies on top, as it does for every other offer.
+- In plain English: "10% off the Cushion Cover from Natura Casa". If the brand is missing, the app asks for it.
+- `brand` is an optional column, so existing rule files load unchanged. A brand on a platform or cart rule is rejected rather than ignored.
+- `sample-data/rules-product.csv` adds two product offers to the sample rules: with the sample cart, the subtotal is Rs.5,502 and the final total Rs.4,952.
+
 ## Architecture
 
 ```
@@ -79,19 +94,22 @@ api/parse-rule.js          Vercel function wrapping server/parseRule.js
 tests/                     engine, adapter, and LLM handler tests
 ```
 
-The engine has no knowledge of where a rule or item came from. All input modes go through the same validators in `models.js`, so a new input mode is a new file in `src/inputs/` with no changes in `engine/`. The engine changes for this assignment were additive: a `cart` scope, `minCartValue`, and `applyCartOffers()`, which runs after the existing item logic.
+The engine has no knowledge of where a rule or item came from. All input modes go through the same validators in `models.js`, so a new input mode is a new file in `src/inputs/` with no changes in `engine/`. The engine changes were additive: a `product` scope, a `cart` scope, `minCartValue`, and `applyCartOffers()`, which runs after the existing item logic.
 
 ## Evaluating the LLM parser
 
-A handful of working examples says little about reliability, so `evals/rule-cases.json` defines 41 phrasings, each with its expected result, in three groups:
+A handful of working examples says little about reliability, so `evals/rule-cases.json` defines 47 phrasings, each with its expected result, in four groups:
 
 - **Core (24):** the brief's 4 examples, casual wording ("flat 100 rs off on flipkart stuff", "buy above 5k get 10% off"), ₹ amounts, typos ("flipkrt", "natura casaa"), and inputs that must be refused (two rules in one sentence, no amount, "150% off", a prompt injection).
-- **Unsupported and tricky (13):** 8 conditions the engine cannot represent, which must be refused rather than dropped: a cap ("up to ₹200"), an exclusion ("except Natura Casa"), brand and platform combined, a time limit ("only today"), "whichever is higher", a quantity, a single product, and first-time customers. It also includes an injection that dictates the output fields (must be refused), and 4 valid rules that look risky but must still parse correctly: "20% off, but only on Natura Casa", "10% off on Flipkart, not stackable", "10% off above ₹5,000" (read as ≥ Rs.5,000 and shown on the confirm card), and "add another 10% Flipkart discount", which must also flag the existing Flipkart offer (RULE-03) as an overlap or duplicate.
+- **Unsupported and tricky (13):** 8 conditions the engine cannot represent, which must be refused rather than dropped: a cap ("up to ₹200"), an exclusion ("except Natura Casa"), brand and platform combined, a time limit ("only today"), "whichever is higher", a quantity, a product named without its brand, and first-time customers. It also includes an injection that dictates the output fields (must be refused), and 4 valid rules that look risky but must still parse correctly: "20% off, but only on Natura Casa", "10% off on Flipkart, not stackable", "10% off above ₹5,000" (read as ≥ Rs.5,000 and shown on the confirm card), and "add another 10% Flipkart discount", which must also flag the existing Flipkart offer (RULE-03) as an overlap or duplicate.
+- **Product (6):** percentage and flat product offers, and three that must be refused: a stackable product offer, a product limited to one platform, and a product with no brand.
 - **Hinglish (4):** for example "Flipkart pe 100 rupaye off sab products par" and "Cart 5000 se zyada ho toh 10% discount". Reported separately so they do not affect the English score.
 
 `npm run eval` sends every case through the deployed parser and the same validation the UI uses, then writes [`evals/results.md`](evals/results.md) with requests completed, exact field match on rule cases, correct refusals, **unsafe acceptances** (a refuse case that produced a rule, the failure that matters most) and latency.
 
-**Most recent run (41 cases): 29 of 29 completed cases correct, 0 unsafe acceptances.** Every unsupported condition that ran was refused (a cap, an exclusion, brand and platform combined, either/or, a single product), and both prompt injections were refused.
+**The run below predates product offers.** The prompt and schema have changed since, so it needs a fresh `npm run eval` before these numbers describe the current parser, and the 6 product cases have not been run.
+
+**Most recent run (41 cases, 2026-11-24): 29 of 29 completed cases correct, 0 unsafe acceptances.** Every unsupported condition that ran was refused (a cap, an exclusion, brand and platform combined, either/or, a single product), and both prompt injections were refused.
 
 **Limitations of this run:** 12 cases did not complete (11 rate-limited, 1 temporary provider unavailability). They include all 4 Hinglish cases, the time-limit, quantity and customer conditions, and the RULE-03 overlap case, so those are untested rather than passed. Latencies in this run include the script's back-off waits; the script has since been changed to time only the final request. The full table is in [`evals/results.md`](evals/results.md), and `npm run eval -- --retry-errors` re-runs the incomplete cases. A 41-case set is a regression check, not a statistical guarantee: model behaviour can change between versions, which is why confirmation and validation stay in place regardless of the score.
 
@@ -122,9 +140,9 @@ The brief invites challenges to its design choices. These are five changes I wou
 - The model is constrained to a JSON schema (`responseJsonSchema`, temperature 0), and its output is still treated as untrusted: the browser runs it through the same `validateRule()` the CSV path uses. A response that reports success but fails validation (no value, a 150% discount, an unknown scope) is shown as "Need a bit more detail" and is not added.
 - Ambiguous input ("Give a discount for big orders") returns `status: "ambiguous"` with a one-line clarification of what to add. The prompt instructs the model not to invent a value, threshold or name; validation and the confirm step cover cases where it does.
 - The confirm card shows every parsed field and warns about rules that will have no effect (for example, a brand not in the cart) or that duplicate an existing rule. **Confirmation is kept deliberately**: a single misread of "Rs.100" as "100%" changes every price, so a human check before a rule goes live is worth one extra click.
-- Brand and platform names already loaded are sent as context, so "flipkart" or "natura casa" are stored with the exact spelling the matcher needs.
+- Brand, platform and product names already loaded are sent as context, so "flipkart" or "natura casa" are stored with the exact spelling the matcher needs.
 - "More than Rs.5,000" is read as a Rs.5,000 threshold with the same inclusive `≥` as RULE-04. Treating it as strictly greater would mean one cart rule uses `>` and another uses `≥`, a difference the customer cannot see. The confirm card shows the threshold so the user can correct it.
-- **Conditions the engine cannot represent are refused, not dropped.** This depends on the model recognising the condition, so it is measured by the evaluation rather than assumed. Caps, exclusions, brand and platform combinations, dates, quantities, single products, customer conditions and either/or offers are returned as `status: "unsupported"` and shown as "The engine can't apply this offer as written". Turning "15% off up to ₹200" into an uncapped 15% is worse than invalid JSON, because the result looks correct.
+- **Conditions the engine cannot represent are refused, not dropped.** This depends on the model recognising the condition, so it is measured by the evaluation rather than assumed. Caps, exclusions, brand and platform combinations, dates, quantities, stackable product offers, customer conditions and either/or offers are returned as `status: "unsupported"` and shown as "The engine can't apply this offer as written". Turning "15% off up to ₹200" into an uncapped 15% is worse than invalid JSON, because the result looks correct.
 - **The public endpoint is protected.** Requests are limited to 8 per minute per client and 60 per minute per instance (`server/rateLimit.js`, which returns 429 with `Retry-After`). Request bodies over 8 KB are rejected, the name lists sent as context are capped, and the upstream call times out after 25 seconds. The limiter is in memory and therefore per serverless instance, which is sufficient to stop a single client exhausting the provider quota; production would use a shared store or the host's firewall rules.
 - **Provider availability and quota.** LLM APIs return transient "busy" errors and enforce per-model quotas, so the call is designed to degrade gracefully. A busy or timed-out request is retried once. If the primary model is busy, out of quota, or unavailable to the key, the call falls back to a secondary model (`gemini-flash-latest`, configurable with `GEMINI_FALLBACK_MODEL`). If neither model is available to the key (providers rename and retire models), the server queries the provider for an available Flash model and uses the newest stable one. Every fallback response goes through the same validation and confirm step.
 - Failures (no key configured, rate limit, timeout, refusal, truncated or non-JSON output, network errors) are handled and shown as a plain message in the UI, which also points to CSV upload as an alternative way to add rules. They leave the active rules unchanged.

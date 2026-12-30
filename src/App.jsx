@@ -195,7 +195,7 @@ export default function App() {
   const rulesColumns = [
     { key: 'ruleId',    label: 'Rule ID' },
     { key: 'scope',     label: 'Scope', render: cap },
-    { key: 'appliesTo', label: 'Applies To', render: (v, r) => (r.scope === 'cart' ? 'Entire cart' : v) },
+    { key: 'appliesTo', label: 'Applies To', render: (v, r) => (r.scope === 'cart' ? 'Entire cart' : r.scope === 'product' ? `${v} (${r.brand})` : v) },
     { key: 'value',     label: 'Offer', render: (v, r) => (r.type === 'percentage' ? `${v}% off` : `${formatRupees(v)} off`) },
     { key: 'minCartValue', label: 'Condition', render: (v, r) => (r.scope === 'cart' && v > 0 ? `Cart ≥ ${formatRupees(v)}` : '—') },
     { key: 'stackable', label: 'Stackable', render: (v) => (v ? 'Yes' : 'No') },

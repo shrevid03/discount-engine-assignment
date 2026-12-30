@@ -3,7 +3,7 @@ import fs from 'fs'
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { parseRulesCSV } from '../src/inputs/csv.js'
 import { cartFromTextRuns, textRunsFromPdf } from '../src/inputs/pdfCart.js'
-import { draftToRule } from '../src/inputs/naturalLanguageRule.js'
+import { draftToRule, contextFrom } from '../src/inputs/naturalLanguageRule.js'
 import { validateRule } from '../src/engine/models.js'
 
 const pdf = async (path) => cartFromTextRuns(await textRunsFromPdf(new Uint8Array(fs.readFileSync(path)), pdfjs))
@@ -170,6 +170,57 @@ describe('LLM draft → rule', () => {
   it('handles garbage from the API without throwing', () => {
     expect(draftToRule(null, ctx).status).toBe('error')
     expect(draftToRule('nope', ctx).status).toBe('error')
+  })
+})
+
+describe('product rules from CSV and plain English', () => {
+  const cartItems = [{ itemId: 'ITEM-01', product: 'Cushion Cover', brand: 'Natura Casa', platform: 'Amazon India', basePrice: 1299 }]
+  const draft = (o) => ({ status: 'ok', scope: 'product', applies_to: 'Cushion Cover', brand: 'Natura Casa', type: 'percentage', value: 10, stackable: false, min_cart_value: 0, clarification: '', ...o })
+
+  it('loads product rules from CSV and rejects ones with no brand or marked stackable', () => {
+    const { data, errors } = parseRulesCSV(
+      'rule_id,scope,applies_to,type,value,stackable,min_cart_value,brand\n' +
+      'A,product,Cushion Cover,percentage,10,false,,Natura Casa\n' +
+      'B,product,Cushion Cover,flat,100,false,,\n' +
+      'C,product,Cushion Cover,flat,100,true,,Natura Casa\n' +
+      'D,platform,Flipkart,percentage,10,false,,Natura Casa\n' +
+      'E,brand,Natura Casa,percentage,10,false,,\n'
+    )
+    expect(data.map((r) => r.ruleId)).toEqual(['A', 'E'])
+    expect(data[0]).toEqual({ ruleId: 'A', scope: 'product', appliesTo: 'Cushion Cover', brand: 'Natura Casa', type: 'percentage', value: 10, stackable: false, minCartValue: 0 })
+    expect(errors[0]).toMatch(/Row 3 skipped: brand is missing/)
+    expect(errors[1]).toMatch(/Row 4 skipped: a product rule cannot be stackable/)
+    expect(errors[2]).toMatch(/Row 5 skipped: brand can only be set on a product rule/)
+  })
+
+  it('accepts percentage and flat drafts', () => {
+    expect(draftToRule(draft(), { cartItems })).toMatchObject({ status: 'ok', warnings: [], rule: { scope: 'product', appliesTo: 'Cushion Cover', brand: 'Natura Casa', type: 'percentage', stackable: false } })
+    expect(draftToRule(draft({ type: 'flat', value: 200 }), { cartItems }).rule).toMatchObject({ type: 'flat', value: 200 })
+  })
+
+  it.each(['', 'unknown', undefined])('asks for the brand when it is %j', (brand) => {
+    const res = draftToRule(draft({ brand }), { cartItems })
+    expect(res.status).toBe('ambiguous')
+    expect(res.message).toContain('10% off Cushion Cover from Natura Casa')
+  })
+
+  it('refuses a stackable product offer instead of quietly dropping the stacking', () => {
+    expect(draftToRule(draft({ stackable: true }), { cartItems })).toMatchObject({ status: 'unsupported', message: expect.stringMatching(/can't be stacked/) })
+  })
+
+  it('warns when that brand has no such product, and only compares offers on the same brand', () => {
+    const other = { ruleId: 'RULE-01', scope: 'product', appliesTo: 'Cushion Cover', brand: 'LivSpace Pro', type: 'percentage', value: 10, stackable: false, minCartValue: 0 }
+    expect(draftToRule(draft(), { rules: [other], cartItems }).warnings).toEqual([])
+    const res = draftToRule(draft({ brand: 'LivSpace Pro' }), { rules: [other], cartItems })
+    expect(res.warnings[0]).toMatch(/No item in the current cart is "Cushion Cover" from LivSpace Pro/)
+    expect(res.warnings[1]).toBe('This looks the same as RULE-01.')
+  })
+
+  it('keeps the request under the server body limit for a very large cart', () => {
+    const big = Array.from({ length: 500 }, (_, i) => ({ ...cartItems[0], product: `A fairly long product name number ${i}` }))
+    const context = contextFrom([], big)
+    expect(context.products[0]).toBe(big[0].product)
+    expect(JSON.stringify({ text: 'x'.repeat(500), context }).length).toBeLessThan(8000)
   })
 })
 

@@ -1,0 +1,7 @@
+rule_id,scope,applies_to,type,value,stackable,min_cart_value,brand
+RULE-01,platform,Amazon India,percentage,15,false,,
+RULE-02,brand,Natura Casa,flat,150,false,,
+RULE-03,platform,Flipkart,percentage,10,true,,
+RULE-04,cart,,percentage,10,false,4000,
+RULE-05,product,Cushion Cover,percentage,25,false,,Natura Casa
+RULE-06,product,Ceramic Vase,flat,300,false,,LivSpace Pro
